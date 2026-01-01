@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MiniCRAFT v1.22.314 - yapımcı nazmi efe yasit </title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'VT323', monospace; touch-action: none; user-select: none; }
+        #vignette { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: radial-gradient(circle, transparent 30%, rgba(0,0,0,0.5) 100%); pointer-events: none; z-index: 100; }
+        #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; z-index: 10; }
+        #crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: white; font-size: 26px; opacity: 0.8; }
+        #controls { position: absolute; bottom: 30px; left: 30px; display: grid; grid-template-columns: repeat(3, 65px); pointer-events: auto; }
+        .c-btn { width: 60px; height: 60px; background: rgba(0,0,0,0.5); border: 2px solid #fff; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 24px; border-radius: 8px; }
+        #jump-btn { position: absolute; bottom: 45px; right: 45px; width: 80px; height: 80px; border-radius: 50%; background: rgba(255,255,255,0.2); border: 2px solid #fff; pointer-events: auto; display: flex; align-items: center; justify-content: center; color: #fff; }
+        #hotbar-wrap { position: absolute; bottom: 15px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; pointer-events: auto; }
+        #hotbar { display: flex; gap: 4px; padding: 4px; background: rgba(0,0,0,0.6); border: 3px solid #111; }
+        .slot { width: 50px; height: 50px; background: rgba(139,139,139,0.4); border: 3px solid #333; display: flex; align-items: center; justify-content: center; }
+        .slot.selected { border-color: #fff; background: rgba(255,255,255,0.3); }
+        canvas.icon { width: 32px; height: 32px; image-rendering: pixelated; }
+        #main-menu { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(rgba(0,0,0,0.5), rgba(0,0,0,0.5)), url('https://wallpaperaccess.com/full/46830.jpg'); background-size: cover; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; }
+        .title { color: #fff; font-size: 80px; text-shadow: 5px 5px #5d994e; margin-bottom: 20px; }
+        .btn { width: 280px; padding: 15px; margin: 10px; background: #5d994e; border: 4px solid #000; color: white; font-size: 28px; cursor: pointer; font-family: 'VT323'; box-shadow: inset 4px 4px #8ed476; }
+    </style>
+</head>
+<body>
+
+    <div id="vignette"></div>
+    <div id="main-menu">
+        <h1 class="title">MINECRAFT PRO</h1>
+        <button class="btn" onclick="startGame()">100KM DÜNYA YARAT</button>
+    </div>
+
+    <div id="ui">
+        <div id="crosshair">+</div>
+        <div id="controls">
+            <div></div><div class="c-btn" id="w">▲</div><div></div>
+            <div class="c-btn" id="a">◀</div><div class="c-btn" id="s">▼</div><div class="c-btn" id="d">▶</div>
+        </div>
+        <div id="jump-btn">Zıpla</div>
+        <div id="hotbar-wrap">
+            <div id="hotbar"></div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/simplex-noise/2.4.0/simplex-noise.min.js"></script>
+
+    <script>
+        let gameActive = false, selectedIdx = 0, velocity = 0, isGrounded = false;
+        const keys = {w:0, s:0, a:0, d:0}, chunks = {}, simplex = new SimplexNoise();
+        const chunkSize = 16; // Chunk boyutu tanımlandı
+        const renderDistance = 3; // Görüş mesafesi (artırılabilir)
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 10, 50);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+        const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+        sun.position.set(10, 20, 10);
+        scene.add(ambient, sun);
+
+        const bData = [
+            {n:"Çimen", c1:"#5d994e", c2:"#4a7a3e"}, {n:"Toprak", c1:"#795548", c2:"#5d4037"},
+            {n:"Taş", c1:"#9e9e9e", c2:"#757575"}, {n:"Odun", c1:"#6d4c41", c2:"#4e342e"}
+        ];
+        const mats = [];
+        const hotbar = document.getElementById('hotbar');
+
+        bData.forEach((b, i) => {
+            const canvas = document.createElement('canvas'); canvas.width = 16; canvas.height = 16;
+            const ctx = canvas.getContext('2d'); ctx.fillStyle = b.c1; ctx.fillRect(0,0,16,16);
+            ctx.fillStyle = b.c2; for(let p=0; p<40; p++) ctx.fillRect(Math.random()*16, Math.random()*16, 1, 1);
+            const tex = new THREE.CanvasTexture(canvas); tex.magFilter = THREE.NearestFilter;
+            mats.push(new THREE.MeshLambertMaterial({map: tex}));
+
+            const slot = document.createElement('div');
+            slot.className = `slot ${i===0?'selected':''}`;
+            const icon = canvas.cloneNode(true); icon.className="icon";
+            slot.appendChild(icon);
+            slot.onclick = () => {
+                selectedIdx = i;
+                document.querySelectorAll('.slot').forEach((s, idx) => s.classList.toggle('selected', idx === i));
+            };
+            hotbar.appendChild(slot);
+        });
+
+        let handGroup = new THREE.Group();
+        camera.add(handGroup);
+        scene.add(camera);
+
+        function updateHand() {
+            handGroup.clear();
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), mats[selectedIdx]);
+            mesh.position.set(0.5, -0.4, -0.7);
+            handGroup.add(mesh);
+        }
+
+        const geom = new THREE.BoxGeometry(1, 1, 1);
+        function genChunk(cx, cz) {
+            const key = `${cx},${cz}`;
+            if(chunks[key]) return;
+            const group = new THREE.Group();
+            for(let x=0; x<chunkSize; x++) {
+                for(let z=0; z<chunkSize; z++) {
+                    const wx = cx * chunkSize + x;
+                    const wz = cz * chunkSize + z;
+                    const h = Math.floor(simplex.noise2D(wx/30, wz/30) * 5) + 5;
+                    for(let y=0; y<h; y++) {
+                        let m = y === h-1 ? mats[0] : (y > h-4 ? mats[1] : mats[2]);
+                        const b = new THREE.Mesh(geom, m);
+                        b.position.set(wx, y, wz);
+                        b.userData = {type: "block"};
+                        group.add(b);
+                    }
+                }
+            }
+            scene.add(group);
+            chunks[key] = group;
+        }
+
+        function startGame() {
+            document.getElementById('main-menu').style.display='none';
+            document.getElementById('ui').style.display='block';
+            gameActive = true; 
+            camera.position.set(8, 20, 8);
+            updateHand();
+        }
+
+        const bind = (id, k) => {
+            const e = document.getElementById(id);
+            e.onpointerdown = () => keys[k] = 1; e.onpointerup = () => keys[k] = 0;
+            e.onpointerleave = () => keys[k] = 0;
+        };
+        bind('w','w'); bind('s','s'); bind('a','a'); bind('d','d');
+        document.getElementById('jump-btn').onpointerdown = () => { if(isGrounded) velocity = 0.25; };
+
+        let lon = -90, lat = 0;
+        window.addEventListener('pointermove', (e) => {
+            if(gameActive && e.pointerType === 'mouse' ? e.buttons === 1 : true) {
+                if(e.target.tagName === 'CANVAS') {
+                    lon -= e.movementX * 0.25; lat -= e.movementY * 0.25;
+                    lat = Math.max(-85, Math.min(85, lat));
+                }
+            }
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(gameActive) {
+                const pcx = Math.floor(camera.position.x/chunkSize);
+                const pcz = Math.floor(camera.position.z/chunkSize);
+                
+                for(let x=pcx-renderDistance; x<=pcx+renderDistance; x++) {
+                    for(let z=pcz-renderDistance; z<=pcz+renderDistance; z++) {
+                        genChunk(x,z);
+                    }
+                }
+
+                camera.rotation.order = 'YXZ';
+                camera.rotation.y = THREE.MathUtils.degToRad(lon);
+                camera.rotation.x = THREE.MathUtils.degToRad(lat);
+
+                velocity -= 0.012; 
+                camera.position.y += velocity;
+                
+                let terrainH = Math.floor(simplex.noise2D(Math.round(camera.position.x)/30, Math.round(camera.position.z)/30) * 5) + 7.2;
+                if(camera.position.y < terrainH) {
+                    camera.position.y = terrainH;
+                    velocity = 0;
+                    isGrounded = true;
+                } else { isGrounded = false; }
+
+                const dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0; dir.normalize();
+                const side = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+                const speed = 0.15;
+                if(keys.w) camera.position.addScaledVector(dir, speed);
+                if(keys.s) camera.position.addScaledVector(dir, -speed);
+                if(keys.a) camera.position.addScaledVector(side, speed);
+                if(keys.d) camera.position.addScaledVector(side, -speed);
+            }
+            renderer.render(scene, camera);
+        }
+        animate();
+        window.onresize = () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
